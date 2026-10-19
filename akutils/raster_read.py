@@ -17,11 +17,12 @@ def raster_bounds(area_file):
     return area_bounds
 
 # Define a function to read raster block
-def read_raster_block(input_raster, window_bounds):
+def read_raster_block(input_raster, window_bounds, band_idx=1):
     """
     Description: reads a raster block using a pre-defined window with rasterio
     Inputs: 'input_raster' -- a raster object opened with rasterio
-            'window_bounds' -- a pre-calculated window to read the raster data
+            'window_bounds' -- a pre-calculated window to read the raster data (left, bottom, right, top)
+            'band_idx' -- the index of the band to read (defaults to 1)
     Returned Value: returns raster data for the window
     Preconditions: requires rasterio
     """
@@ -35,7 +36,7 @@ def read_raster_block(input_raster, window_bounds):
 
     # Read raster data within window
     output_block = input_raster.read(
-        1,
+        band_idx,
         window=input_window,
         masked=False
     )
