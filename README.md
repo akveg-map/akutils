@@ -28,7 +28,7 @@ Package dependencies for individual functions are listed within each function's 
 
 ## Quick Start
 
-### Installation
+
 
 Install directly from GitHub using `pip`:
 
@@ -36,9 +36,13 @@ Install directly from GitHub using `pip`:
 pip install git+https://github.com/accs-uaa/akutils
 ```
 
-### Example
+If you have previously installed `akutils` and would like to update to the latest `main` branch:
 
-Import functions directly from `akutils`:
+```bash
+python -m pip install --upgrade --force-reinstall --no-deps git+https://github.com/accs-uaa/akutils@main
+```
+
+To use a function, import it directly from `akutils`:
 
 ```python
 from akutils import connect_database_postgresql
@@ -46,7 +50,7 @@ from akutils import connect_database_postgresql
 db_conn = connect_database_postgresql("path/to/auth.csv")
 ```
 
-See each function's docstring for full parameter and return details, or run `help(function_name)` in Python.
+For full parameter and return details, see each function's docstring, or run `help(function_name)` in Python.
 
 ## Authors
 
