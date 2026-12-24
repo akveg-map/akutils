@@ -2,7 +2,7 @@
 # ---------------------------------------------------------------------------
 # Create connection to PostgreSQL database
 # Author: Timm Nawrocki, Alaska Center for Conservation Science
-# Last Updated: 2024-02-02
+# Last Updated: 2026-12-23
 # Usage: Python 3.9+
 # Description: "Create connection to PostgreSQL database" is a function that loads a PostgreSQL connection and returns that connection to a variable.
 # ---------------------------------------------------------------------------
@@ -43,5 +43,34 @@ def connect_database_postgresql(authentication):
         print("Error: %s" % error)
         return None
     print("Connection successful")
+
+    # Query latest AKVEG version from database_version
+    version_query = """
+            SELECT
+                CONCAT_WS('.', major_version::text, minor_version::text, patch_version::text) AS 
+                version,
+                release_date
+            FROM database_version
+            ORDER BY release_date DESC, major_version DESC, minor_version DESC, patch_version DESC
+            LIMIT 1;
+        """
+
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(version_query)
+            row = cursor.fetchone()
+
+        if row is not None:
+            version, release_date = row
+            print(f"AKVEG Database Version {version} (released {release_date})")
+        else:
+            print("Database Version: No rows found in database_version")
+    except (Exception, psycopg2.DatabaseError) as error:
+        try:
+            connection.rollback()
+        except psycopg2.Error:
+            pass
+        print(f"Database Version: Unavailable ({error})")
+
     # Return the database connection
     return connection
