@@ -6,71 +6,58 @@ AKUTILS is a Python package that contains functions to aid in the development of
 
 *Created On*: 2023-10-10
 
-*Last Updated*: 2026-02-03
+*Last Updated*: 2026-12-23
 
 *Description*: Functions for data acquisition, data manipulation, statistical modeling, results post-processing, and accuracy assessment for geospatial data development in Alaska.
 
-## Getting Started
-These instructions will enable you to import functions from the AKutils package into scripts. 
+## Prerequisites
 
-### Prerequisites
+- Python 3.9+ and `pip`
+- An `arcpy`-enabled environment (e.g., an ArcGIS Pro Python clone), if using ArcGIS-dependent utilities
 
-1. Python 3.9+
-2. pip
-3. arcpy
-4. datetime
-5. pandas
-6. psycopg2
-7. rasterio
-8. time
+The following packages must also be installed if using all functions:
+- `ee`
+- `numpy`
+- `pandas`
+- `psycopg2`
+- `rasterio`
+- `scipy`
+- `scikit-learn`
 
-### Installing
+Package dependencies for individual functions are listed within each function's script.
 
-This section describes the purpose of each script and gives instructions for modifying parameters to reproduce results or adapt to another project.
+## Quick Start
+
+
+
+Install directly from GitHub using `pip`:
 
 ```bash
 pip install git+https://github.com/accs-uaa/akutils
 ```
 
-## Usage
-This section describes the purpose of each function and provides details of parameters and outputs.
+If you have previously installed `akutils` and would like to update to the latest `main` branch:
 
-### Functions
-
-#### end_timing
-
-The *end_timing* function is used to calculate the amount of time a process took to complete. The 
-
-##### **Parameters that must be modified:**
-
-* *iteration_start*: Specify a time captured using the time.time() function.
-
-##### Example
-
-```
-print('Counting to 1,000,000...')
-iteration_start = time.time()
-count = 1
-while count < 1000000:
-	count += 1
-end_timing(iteration_start)
+```bash
+python -m pip install --upgrade --force-reinstall --no-deps git+https://github.com/accs-uaa/akutils@main
 ```
 
-## Credits
+To use a function, import it directly from `akutils`:
 
-### Authors
+```python
+from akutils import connect_database_postgresql
+
+db_conn = connect_database_postgresql("path/to/auth.csv")
+```
+
+For full parameter and return details, see each function's docstring, or run `help(function_name)` in Python.
+
+## Authors
 
 * **Timm Nawrocki** - *Alaska Center for Conservation Science, University of Alaska Anchorage*
 
-### Usage Requirements
+## Citation & License
 
-Usage of the scripts, packages, tools, or routines included in this repository should be cited as follows:
+This repository is licensed under the [MIT License](https://choosealicense.com/licenses/mit/).  Please cite it as:
 
-Nawrocki, T.W. 2023. AKutils. Git Repository. Available: https://github.com/accs-uaa/akutils
-
-### Citations
-
-N/A
-
-## License
-[MIT](https://choosealicense.com/licenses/mit/)
+Nawrocki, T.W. 2026. AKutils. Git Repository. Available: https://github.com/accs-uaa/akutils
