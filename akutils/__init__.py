@@ -10,12 +10,16 @@
 # Import functions from modules
 from .categorical_postprocessing import apply_smoothing_filter
 from .categorical_postprocessing import categorical_nibble
-from .export_confusion_matrix import export_confusion_matrix_excel
 from .connect_database_postgresql import connect_database_postgresql
 from .determine_optimal_threshold import determine_optimal_threshold
 from .determine_optimal_threshold import test_presence_threshold
 from .determine_optimal_threshold import x_wrong_threshold
 from .end_timing import end_timing
+from .export_confusion_matrix import export_confusion_matrix_excel
+from .extract_covariates import circle_grid_weights
+from .extract_covariates import prepare_extraction_geometry
+from .extract_covariates import extract_weighted_means
+from .extract_covariates import extract_point_values
 from .google_storage import gcs_list_files
 from .google_storage import gcs_blob_exists
 from .google_storage import download_from_gcs
