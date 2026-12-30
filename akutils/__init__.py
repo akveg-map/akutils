@@ -10,7 +10,7 @@
 # Import functions from modules
 from .categorical_postprocessing import apply_smoothing_filter
 from .categorical_postprocessing import categorical_nibble
-from .confusion_matrix import export_confusion_matrix_excel
+from .export_confusion_matrix import export_confusion_matrix_excel
 from .connect_database_postgresql import connect_database_postgresql
 from .determine_optimal_threshold import determine_optimal_threshold
 from .determine_optimal_threshold import test_presence_threshold
