@@ -108,6 +108,91 @@ def apply_smoothing_filter(input_array, window_size=3, iterations=1, threshold=N
 
     return filtered_array
 
+def bridge_narrow_gaps(input_array, max_gap=2, include_diagonals=True, exclude_classes=None, nodata_value=-128):
+    """
+    Merges contiguous areas of the same class separated by 1 to max_gap pixels.
+    Operates in O(H * W) time independent of the number of classes and ignores nodata.
+
+    Parameters:
+    - input_array: 2D numpy array of categorical values.
+    - max_gap: Maximum gap width in pixels to bridge (1 or 2).
+    - include_diagonals: If True, also bridges 45-degree diagonal gaps (handles curved boundaries).
+    - exclude_classes: Optional iterable of class values that should never be overwritten
+                       (e.g., [8, 11] to protect open water / ocean channels).
+    - nodata_value: Nodata value to ignore and preserve.
+    """
+    import numpy as np
+
+    arr = np.asarray(input_array)
+    if arr.ndim != 2:
+        raise ValueError("Input array must be 2-dimensional.")
+    out = arr.copy()
+    rows, cols = arr.shape
+
+    directions = [(0, 1), (1, 0)]
+    if include_diagonals:
+        directions += [(1, 1), (1, -1)]
+
+    # Pixels that cannot be overwritten (nodata + optional protected classes)
+    protected = np.zeros((rows, cols), dtype=bool)
+    if nodata_value is not None:
+        protected |= (arr == nodata_value)
+    if exclude_classes is not None:
+        protected |= np.isin(arr, list(exclude_classes))
+
+    filled_mask = np.zeros((rows, cols), dtype=bool)
+
+    # Resolve shorter gaps first (1 px before 2 px)
+    for gap in range(1, max_gap + 1):
+        step = gap + 1
+        claim_count = np.zeros((rows, cols), dtype=np.uint8)
+        claimed_class = np.empty((rows, cols), dtype=arr.dtype)
+
+        for dr, dc in directions:
+            r_start = 0 if dr >= 0 else -step * dr
+            r_end = rows - step * dr if dr >= 0 else rows
+            c_start = 0 if dc >= 0 else -step * dc
+            c_end = cols - step * dc if dc >= 0 else cols
+            if r_end <= r_start or c_end <= c_start:
+                continue
+
+            a = arr[r_start:r_end, c_start:c_end]
+            b = arr[r_start + step * dr : r_end + step * dr,
+                    c_start + step * dc : c_end + step * dc]
+
+            same_anchor = (a == b) if nodata_value is None else ((a == b) & (a != nodata_value))
+            if not np.any(same_anchor):
+                continue
+
+            # Every pixel inside the gap must be non-protected and a different class from the anchors
+            gap_valid = same_anchor.copy()
+            for k in range(1, gap + 1):
+                r_s = slice(r_start + k * dr, r_end + k * dr)
+                c_s = slice(c_start + k * dc, c_end + k * dc)
+                mid = arr[r_s, c_s]
+                gap_valid &= (~protected[r_s, c_s]) & (mid != a)
+            if not np.any(gap_valid):
+                continue
+
+            # Record claims; agreeing directions do not count as a conflict
+            for k in range(1, gap + 1):
+                r_s = slice(r_start + k * dr, r_end + k * dr)
+                c_s = slice(c_start + k * dc, c_end + k * dc)
+                sub_valid = gap_valid & (~filled_mask[r_s, c_s])
+                if np.any(sub_valid):
+                    already = claim_count[r_s, c_s] > 0
+                    same_claim = already & (claimed_class[r_s, c_s] == a)
+                    claim_count[r_s, c_s] += (sub_valid & (~same_claim))
+                    first = sub_valid & (~already)
+                    claimed_class[r_s, c_s][first] = a[first]
+
+        # Apply only unambiguous claims
+        apply_mask = (claim_count == 1) & (~filled_mask)
+        out[apply_mask] = claimed_class[apply_mask]
+        filled_mask |= apply_mask
+
+    return out
+
 def categorical_nibble(input_array, nodata_value):
     """
     Replaces nodata value with nearest adjacent valid categorical value. Works only for categorical data.
