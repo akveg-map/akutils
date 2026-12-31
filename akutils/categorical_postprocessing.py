@@ -193,6 +193,77 @@ def bridge_narrow_gaps(input_array, max_gap=2, include_diagonals=False, exclude_
 
     return out
 
+def sieve_no_fill(input_array, size, connectivity=4, no_fill_classes=(8,), nodata_value=-128):
+    """
+    Runs rasterio.features.sieve while preventing classes in no_fill_classes from
+    filling into any other class. Small (< size) patches of no_fill_classes are still
+    removed and replaced by valid non-excluded neighbors in a second pass.
+    """
+    import numpy as np
+    from rasterio import features
+    from scipy import ndimage
+
+    arr = np.asarray(input_array).astype(np.int16, copy=False)
+    size = int(size)
+    if size <= 1 or arr.size == 0:
+        return arr.copy()
+    if connectivity not in (4, 8):
+        raise ValueError("connectivity must be 4 or 8.")
+
+    valid_mask = (
+        np.ones(arr.shape, dtype=bool)
+        if nodata_value is None
+        else (arr != nodata_value)
+    )
+    if not np.any(valid_mask):
+        return arr.copy()
+
+    no_fill_list = list(no_fill_classes)
+    excl_mask = np.isin(arr, no_fill_list)
+    if not np.any(excl_mask):
+        return features.sieve(
+            arr, size=size, connectivity=connectivity, mask=valid_mask.astype(np.uint8)
+        )
+
+    # Pass 1: mask out no_fill_classes and nodata so they cannot fill into other classes
+    pass1_mask = (~excl_mask) & valid_mask
+    if not np.any(pass1_mask):
+        return arr.copy()
+
+    sieved = features.sieve(
+        arr, size=size, connectivity=connectivity, mask=pass1_mask.astype(np.uint8)
+    )
+
+    # Pass 2: locate < size components of each excluded class (labeled separately)
+    struct = ndimage.generate_binary_structure(2, 1 if connectivity == 4 else 2)
+    small_excl = np.zeros(arr.shape, dtype=bool)
+    large_excl = np.zeros(arr.shape, dtype=bool)
+
+    for c in no_fill_list:
+        c_mask = (sieved == c)
+        if not np.any(c_mask):
+            continue
+        labels, num = ndimage.label(c_mask, structure=struct)
+        if num == 0:
+            continue
+        counts = np.bincount(labels.ravel())
+        is_small = counts < size
+        is_small[0] = False  # background is never a small excluded patch
+        c_small = is_small[labels]
+        small_excl |= c_small
+        large_excl |= (c_mask & ~c_small)
+
+    if np.any(small_excl):
+        pass2_mask = (~large_excl) & valid_mask
+        sieved2 = features.sieve(
+            sieved, size=size, connectivity=connectivity, mask=pass2_mask.astype(np.uint8)
+        )
+        # Update only the small excluded pixels, never overwriting with another excluded class
+        replace_mask = small_excl & (~np.isin(sieved2, no_fill_list))
+        sieved = np.where(replace_mask, sieved2, sieved)
+
+    return sieved
+
 def categorical_nibble(input_array, nodata_value):
     """
     Replaces nodata value with nearest adjacent valid categorical value. Works only for categorical data.
