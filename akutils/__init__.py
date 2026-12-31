@@ -2,13 +2,14 @@
 # ---------------------------------------------------------------------------
 # Initialization for AKUTILS package
 # Author: Timm Nawrocki, Matt Macander, Dan Wexler
-# Last Updated: 2026-12-29
+# Last Updated: 2026-12-30
 # Usage: Individual functions have varying requirements.
 # Description: The AKUTILS package contains helper functions used across scripts for the AKVEG Map project (including the AKVEG Database).
 # ---------------------------------------------------------------------------
 
 # Import functions from modules
 from .categorical_postprocessing import apply_smoothing_filter
+from .categorical_postprocessing import bridge_narrow_gaps
 from .categorical_postprocessing import categorical_nibble
 from .connect_database_postgresql import connect_database_postgresql
 from .determine_optimal_threshold import determine_optimal_threshold

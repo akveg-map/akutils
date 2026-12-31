@@ -108,7 +108,7 @@ def apply_smoothing_filter(input_array, window_size=3, iterations=1, threshold=N
 
     return filtered_array
 
-def bridge_narrow_gaps(input_array, max_gap=2, include_diagonals=True, exclude_classes=None, nodata_value=-128):
+def bridge_narrow_gaps(input_array, max_gap=2, include_diagonals=False, exclude_classes=None, nodata_value=-128):
     """
     Merges contiguous areas of the same class separated by 1 to max_gap pixels.
     Operates in O(H * W) time independent of the number of classes and ignores nodata.
