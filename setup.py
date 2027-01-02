@@ -5,7 +5,7 @@ with open("README.md", "r", encoding="utf-8") as fh:
 
 setuptools.setup(
     name='akutils',
-    version='1.6.9',
+    version='1.7.0',
     author='Timm W. Nawrocki, Matthew J. Macander, and Dan Wexler',
     author_email='twnawrocki@alaska.edu',
     description='Functions and utilities for Alaska Vegetation (AKVEG) Map and Database.',

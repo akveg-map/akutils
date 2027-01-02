@@ -290,18 +290,17 @@ def categorical_nibble(input_array, nodata_value):
 
     return nibbled_array
 
-import math
-
 def bridge_class_along_mask(
     seed_mask,
     allow_mask,
     max_dist_m=2000.0,
     pixel_size_m=10.0,
     widen_within_allow_px=0,
-    four_connected_path=True
+    four_connected_path=True,
+    seed_connectivity=4
 ):
-    """Connect separate 8-connected components of seed_mask along shortest paths
-    through allow_mask whose total path length is <= max_dist_m.
+    """Connect separate components of seed_mask along shortest paths through
+    allow_mask whose total path length is <= max_dist_m.
 
     Parameters
     ----------
@@ -319,6 +318,9 @@ def bridge_class_along_mask(
     four_connected_path : bool, default True
         If True, fills diagonal corner steps using valid allow_mask pixels so
         traced paths remain 4-connected where allow_mask permits.
+    seed_connectivity : {4, 8}, default 4
+        Connectivity used to label separate components of seed_mask. Use 4 to
+        match 4-connected sieving so diagonally touching polygons are bridged.
 
     Returns
     -------
@@ -327,6 +329,7 @@ def bridge_class_along_mask(
     """
 
     # Import packages
+    import math
     import numpy as np
     from scipy import ndimage
     from scipy.sparse import csr_matrix
@@ -339,11 +342,20 @@ def bridge_class_along_mask(
         raise ValueError('seed_mask and allow_mask must be 2D arrays with identical shapes.')
     if pixel_size_m <= 0:
         raise ValueError('pixel_size_m must be greater than 0.')
+    if seed_connectivity not in (4, 8):
+        raise ValueError('seed_connectivity must be 4 or 8.')
     if max_dist_m <= 0:
         return np.zeros(seed_mask.shape, dtype=bool)
 
+    struct4 = np.array([
+        [0, 1, 0],
+        [1, 1, 1],
+        [0, 1, 0]
+    ], dtype=bool)
     struct8 = np.ones((3, 3), dtype=bool)
-    seed_labels, n_seed = ndimage.label(seed_mask, structure=struct8)
+    seed_struct = struct4 if seed_connectivity == 4 else struct8
+
+    seed_labels, n_seed = ndimage.label(seed_mask, structure=seed_struct)
     if n_seed < 2:
         return np.zeros(seed_mask.shape, dtype=bool)
 
@@ -392,11 +404,16 @@ def bridge_class_along_mask(
     if not np.any(valid_allow):
         return np.zeros(seed_mask.shape, dtype=bool)
 
+    # Tiny interior tie-breaker so equal-length paths follow corridor centerlines
+    corridor_edt = ndimage.distance_transform_edt(valid_allow | seed_mask)
+
     # Build compact weighted pixel graph on valid_allow + one super-node per touching seed component
     pix_rows, pix_cols = np.nonzero(valid_allow)
     n_pix = len(pix_rows)
     node_id = np.full((h, w), -1, dtype=np.int32)
     node_id[pix_rows, pix_cols] = np.arange(n_pix, dtype=np.int32)
+
+    node_pen = (1e-3 / (corridor_edt[pix_rows, pix_cols] + 0.5)).astype(np.float32)
 
     card_w = float(pixel_size_m)
     diag_w = float(pixel_size_m * math.sqrt(2.0))
@@ -411,7 +428,7 @@ def bridge_class_along_mask(
         if np.any(m):
             a = id1[m]
             b = id2[m]
-            wt = np.full(len(a), weight, dtype=np.float32)
+            wt = (weight * (1.0 + 0.5 * (node_pen[a] + node_pen[b]))).astype(np.float32)
             u_list.extend([a, b])
             v_list.extend([b, a])
             w_list.extend([wt, wt])
@@ -428,9 +445,10 @@ def bridge_class_along_mask(
             s2 = seed_labels[r0 + dr:r1 + dr, c0 + dc:c1 + dc]
             m = (id1 >= 0) & (s2 > 0)
             if np.any(m):
-                seed_u.append(id1[m])
+                a = id1[m]
+                seed_u.append(a)
                 seed_comp.append(s2[m])
-                seed_w.append(np.full(int(np.count_nonzero(m)), weight, dtype=np.float32))
+                seed_w.append((weight * (1.0 + node_pen[a])).astype(np.float32))
 
     if not seed_u:
         return np.zeros(seed_mask.shape, dtype=bool)
@@ -470,7 +488,8 @@ def bridge_class_along_mask(
 
     # Multi-source Dijkstra from all seed super-nodes simultaneously
     sources = np.arange(n_pix, n_nodes, dtype=np.int32)
-    dijkstra_limit = 0.5 * (max_dist_m + pixel_size_m) + diag_w
+    max_total_len = (max_dist_m + pixel_size_m) * 1.001
+    dijkstra_limit = 0.5 * max_total_len + diag_w * 1.001
     dist, pred, nearest_src = dijkstra(
         graph,
         directed=False,
@@ -491,7 +510,7 @@ def bridge_class_along_mask(
     cu, cv, cw = eu[valid_cross], ev[valid_cross], ew[valid_cross]
     csu, csv = src_u[valid_cross], src_v[valid_cross]
     total_len = dist[cu] + cw + dist[cv]
-    within = total_len <= (max_dist_m + pixel_size_m)
+    within = total_len <= max_total_len
     if not np.any(within):
         return np.zeros(seed_mask.shape, dtype=bool)
 
