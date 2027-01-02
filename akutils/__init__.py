@@ -9,6 +9,7 @@
 
 # Import functions from modules
 from .categorical_postprocessing import apply_smoothing_filter
+from .categorical_postprocessing import bridge_class_along_mask
 from .categorical_postprocessing import bridge_narrow_gaps
 from .categorical_postprocessing import categorical_nibble
 from .categorical_postprocessing import sieve_no_fill

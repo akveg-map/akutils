@@ -289,3 +289,270 @@ def categorical_nibble(input_array, nodata_value):
     nibbled_array = input_array[tuple(indices)]
 
     return nibbled_array
+
+import math
+
+def bridge_class_along_mask(
+    seed_mask,
+    allow_mask,
+    max_dist_m=2000.0,
+    pixel_size_m=10.0,
+    widen_within_allow_px=0,
+    four_connected_path=True
+):
+    """Connect separate 8-connected components of seed_mask along shortest paths
+    through allow_mask whose total path length is <= max_dist_m.
+
+    Parameters
+    ----------
+    seed_mask : 2D array-like of bool (or 0/1)
+        Binary mask of features/components to connect.
+    allow_mask : 2D array-like of bool (or 0/1)
+        Binary mask of pixels permitted to be traversed and bridged.
+    max_dist_m : float, default 2000.0
+        Maximum geodesic bridge length in the same units as pixel_size_m.
+    pixel_size_m : float, default 10.0
+        Square pixel size (e.g., 10.0 for 10 m rasters, or 1.0 for pixel units).
+    widen_within_allow_px : int, default 0
+        Optional circular dilation radius (in pixels) applied to traced bridges,
+        strictly clipped to valid allow_mask pixels.
+    four_connected_path : bool, default True
+        If True, fills diagonal corner steps using valid allow_mask pixels so
+        traced paths remain 4-connected where allow_mask permits.
+
+    Returns
+    -------
+    bridge_mask : 2D ndarray of bool
+        Boolean mask of newly bridged pixels (subset of allow_mask & ~seed_mask).
+    """
+
+    # Import packages
+    import numpy as np
+    from scipy import ndimage
+    from scipy.sparse import csr_matrix
+    from scipy.sparse.csgraph import dijkstra
+
+    seed_mask = np.asarray(seed_mask, dtype=bool)
+    allow_mask = np.asarray(allow_mask, dtype=bool)
+
+    if seed_mask.ndim != 2 or seed_mask.shape != allow_mask.shape:
+        raise ValueError('seed_mask and allow_mask must be 2D arrays with identical shapes.')
+    if pixel_size_m <= 0:
+        raise ValueError('pixel_size_m must be greater than 0.')
+    if max_dist_m <= 0:
+        return np.zeros(seed_mask.shape, dtype=bool)
+
+    struct8 = np.ones((3, 3), dtype=bool)
+    seed_labels, n_seed = ndimage.label(seed_mask, structure=struct8)
+    if n_seed < 2:
+        return np.zeros(seed_mask.shape, dtype=bool)
+
+    allow_only = allow_mask & (~seed_mask)
+    if not np.any(allow_only):
+        return np.zeros(seed_mask.shape, dtype=bool)
+
+    # Exact Euclidean pre-filter: any pixel on a <= max_dist_m bridge is <= max_dist_m / 2 from seed
+    half_dist_px = (0.5 * max_dist_m) / pixel_size_m + 2.0
+    allow_only &= (ndimage.distance_transform_edt(~seed_mask) <= half_dist_px)
+    if not np.any(allow_only):
+        return np.zeros(seed_mask.shape, dtype=bool)
+
+    # Keep only allow_only components adjacent to >= 2 distinct seed components
+    allow_labels, n_allow = ndimage.label(allow_only, structure=struct8)
+    if n_allow == 0:
+        return np.zeros(seed_mask.shape, dtype=bool)
+
+    h, w = seed_mask.shape
+    adj_allow_lbl = []
+    adj_seed_lbl = []
+    for dr in (-1, 0, 1):
+        for dc in (-1, 0, 1):
+            if dr == 0 and dc == 0:
+                continue
+            r0, r1 = max(0, -dr), h - max(0, dr)
+            c0, c1 = max(0, -dc), w - max(0, dc)
+            a_sub = allow_labels[r0:r1, c0:c1]
+            s_sub = seed_labels[r0 + dr:r1 + dr, c0 + dc:c1 + dc]
+            m = (a_sub > 0) & (s_sub > 0)
+            if np.any(m):
+                adj_allow_lbl.append(a_sub[m])
+                adj_seed_lbl.append(s_sub[m])
+
+    if not adj_allow_lbl:
+        return np.zeros(seed_mask.shape, dtype=bool)
+
+    all_a = np.concatenate(adj_allow_lbl)
+    all_s = np.concatenate(adj_seed_lbl)
+    keys = (all_a.astype(np.uint64) << 32) | all_s.astype(np.uint64)
+    ukeys = np.unique(keys)
+    ua = (ukeys >> 32).astype(np.int32)
+    counts = np.bincount(ua, minlength=n_allow + 1)
+    valid_allow = (counts >= 2)[allow_labels]
+
+    if not np.any(valid_allow):
+        return np.zeros(seed_mask.shape, dtype=bool)
+
+    # Build compact weighted pixel graph on valid_allow + one super-node per touching seed component
+    pix_rows, pix_cols = np.nonzero(valid_allow)
+    n_pix = len(pix_rows)
+    node_id = np.full((h, w), -1, dtype=np.int32)
+    node_id[pix_rows, pix_cols] = np.arange(n_pix, dtype=np.int32)
+
+    card_w = float(pixel_size_m)
+    diag_w = float(pixel_size_m * math.sqrt(2.0))
+
+    u_list, v_list, w_list = [], [], []
+    for dr, dc, weight in [(0, 1, card_w), (1, 0, card_w), (1, 1, diag_w), (1, -1, diag_w)]:
+        r0, r1 = max(0, -dr), h - max(0, dr)
+        c0, c1 = max(0, -dc), w - max(0, dc)
+        id1 = node_id[r0:r1, c0:c1]
+        id2 = node_id[r0 + dr:r1 + dr, c0 + dc:c1 + dc]
+        m = (id1 >= 0) & (id2 >= 0)
+        if np.any(m):
+            a = id1[m]
+            b = id2[m]
+            wt = np.full(len(a), weight, dtype=np.float32)
+            u_list.extend([a, b])
+            v_list.extend([b, a])
+            w_list.extend([wt, wt])
+
+    seed_u, seed_comp, seed_w = [], [], []
+    for dr in (-1, 0, 1):
+        for dc in (-1, 0, 1):
+            if dr == 0 and dc == 0:
+                continue
+            weight = card_w if (dr == 0 or dc == 0) else diag_w
+            r0, r1 = max(0, -dr), h - max(0, dr)
+            c0, c1 = max(0, -dc), w - max(0, dc)
+            id1 = node_id[r0:r1, c0:c1]
+            s2 = seed_labels[r0 + dr:r1 + dr, c0 + dc:c1 + dc]
+            m = (id1 >= 0) & (s2 > 0)
+            if np.any(m):
+                seed_u.append(id1[m])
+                seed_comp.append(s2[m])
+                seed_w.append(np.full(int(np.count_nonzero(m)), weight, dtype=np.float32))
+
+    if not seed_u:
+        return np.zeros(seed_mask.shape, dtype=bool)
+
+    su = np.concatenate(seed_u)
+    sc = np.concatenate(seed_comp)
+    sw = np.concatenate(seed_w)
+
+    active_seeds, sc_inv = np.unique(sc, return_inverse=True)
+    n_active_seeds = len(active_seeds)
+    if n_active_seeds < 2:
+        return np.zeros(seed_mask.shape, dtype=bool)
+    super_nodes = (n_pix + sc_inv).astype(np.int32)
+
+    # Deduplicate (allow_pixel, seed_super_node) edges keeping minimum weight
+    seed_edge_key = (su.astype(np.uint64) << 32) | super_nodes.astype(np.uint64)
+    order = np.lexsort((sw, seed_edge_key))
+    seed_edge_key_s = seed_edge_key[order]
+    keep = np.empty(len(seed_edge_key_s), dtype=bool)
+    keep[0] = True
+    keep[1:] = seed_edge_key_s[1:] != seed_edge_key_s[:-1]
+    keep_idx = order[keep]
+    su_dedup = su[keep_idx]
+    sn_dedup = super_nodes[keep_idx]
+    sw_dedup = sw[keep_idx]
+
+    u_list.extend([su_dedup, sn_dedup])
+    v_list.extend([sn_dedup, su_dedup])
+    w_list.extend([sw_dedup, sw_dedup])
+
+    all_u = np.concatenate(u_list)
+    all_v = np.concatenate(v_list)
+    all_w = np.concatenate(w_list)
+
+    n_nodes = n_pix + n_active_seeds
+    graph = csr_matrix((all_w, (all_u, all_v)), shape=(n_nodes, n_nodes))
+
+    # Multi-source Dijkstra from all seed super-nodes simultaneously
+    sources = np.arange(n_pix, n_nodes, dtype=np.int32)
+    dijkstra_limit = 0.5 * (max_dist_m + pixel_size_m) + diag_w
+    dist, pred, nearest_src = dijkstra(
+        graph,
+        directed=False,
+        indices=sources,
+        return_predecessors=True,
+        min_only=True,
+        limit=dijkstra_limit
+    )
+
+    # Find shortest Voronoi-boundary crossing edge for each component pair within max_dist_m
+    half = all_u < all_v
+    eu, ev, ew = all_u[half], all_v[half], all_w[half]
+    src_u, src_v = nearest_src[eu], nearest_src[ev]
+    valid_cross = (src_u >= 0) & (src_v >= 0) & (src_u != src_v)
+    if not np.any(valid_cross):
+        return np.zeros(seed_mask.shape, dtype=bool)
+
+    cu, cv, cw = eu[valid_cross], ev[valid_cross], ew[valid_cross]
+    csu, csv = src_u[valid_cross], src_v[valid_cross]
+    total_len = dist[cu] + cw + dist[cv]
+    within = total_len <= (max_dist_m + pixel_size_m)
+    if not np.any(within):
+        return np.zeros(seed_mask.shape, dtype=bool)
+
+    cu, cv = cu[within], cv[within]
+    csu, csv = csu[within], csv[within]
+    total_len = total_len[within]
+
+    pmin = np.minimum(csu, csv)
+    pmax = np.maximum(csu, csv)
+    pair_key = (pmin.astype(np.uint64) << 32) | pmax.astype(np.uint64)
+    p_order = np.lexsort((total_len, pair_key))
+    pair_key_s = pair_key[p_order]
+    best_mask = np.empty(len(pair_key_s), dtype=bool)
+    best_mask[0] = True
+    best_mask[1:] = pair_key_s[1:] != pair_key_s[:-1]
+    best_idx = p_order[best_mask]
+
+    # Trace shortest paths back to their respective seed components
+    bridged_nodes = np.zeros(n_pix, dtype=bool)
+    for idx in best_idx:
+        for start_node in (cu[idx], cv[idx]):
+            curr = int(start_node)
+            while 0 <= curr < n_pix and not bridged_nodes[curr]:
+                bridged_nodes[curr] = True
+                curr = int(pred[curr])
+
+    bridge_mask = np.zeros((h, w), dtype=bool)
+    b_idx = np.nonzero(bridged_nodes)[0]
+    bridge_mask[pix_rows[b_idx], pix_cols[b_idx]] = True
+
+    # Ensure 4-connectivity along diagonal bridge steps using only valid_allow pixels
+    if four_connected_path and np.any(bridge_mask):
+        combined = bridge_mask | seed_mask
+        m1 = (
+            combined[:-1, :-1] & combined[1:, 1:]
+            & (bridge_mask[:-1, :-1] | bridge_mask[1:, 1:])
+            & (~combined[1:, :-1]) & (~combined[:-1, 1:])
+        )
+        if np.any(m1):
+            rr, cc = np.nonzero(m1)
+            use_a = valid_allow[rr + 1, cc]
+            use_b = (~use_a) & valid_allow[rr, cc + 1]
+            bridge_mask[rr[use_a] + 1, cc[use_a]] = True
+            bridge_mask[rr[use_b], cc[use_b] + 1] = True
+        m2 = (
+            combined[:-1, 1:] & combined[1:, :-1]
+            & (bridge_mask[:-1, 1:] | bridge_mask[1:, :-1])
+            & (~combined[:-1, :-1]) & (~combined[1:, 1:])
+        )
+        if np.any(m2):
+            rr, cc = np.nonzero(m2)
+            use_a = valid_allow[rr, cc]
+            use_b = (~use_a) & valid_allow[rr + 1, cc + 1]
+            bridge_mask[rr[use_a], cc[use_a]] = True
+            bridge_mask[rr[use_b] + 1, cc[use_b] + 1] = True
+
+    # Optionally widen bridge centerline strictly inside valid_allow
+    if widen_within_allow_px > 0 and np.any(bridge_mask):
+        r = int(widen_within_allow_px)
+        yg, xg = np.ogrid[-r:r + 1, -r:r + 1]
+        disk = (xg ** 2 + yg ** 2) <= (r ** 2)
+        bridge_mask = ndimage.binary_dilation(bridge_mask, structure=disk) & valid_allow
+
+    return bridge_mask
